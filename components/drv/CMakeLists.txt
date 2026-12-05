@@ -3,14 +3,16 @@ set(src_dirs
             key_drv
             oled_drv
             pot_drv
-            servo_drv)
+            servo_drv
+            encoder_drv)
 
 set(include_dirs
             led_drv
             key_drv
             oled_drv
             pot_drv
-            servo_drv)
+            servo_drv
+            encoder_drv)
 
 set(requires
             hal_layer
