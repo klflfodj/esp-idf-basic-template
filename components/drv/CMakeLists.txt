@@ -4,7 +4,8 @@ set(src_dirs
             oled_drv
             pot_drv
             servo_drv
-            encoder_drv)
+            encoder_drv
+            tb6612_drv)
 
 set(include_dirs
             led_drv
@@ -12,7 +13,8 @@ set(include_dirs
             oled_drv
             pot_drv
             servo_drv
-            encoder_drv)
+            encoder_drv
+            tb6612_drv)
 
 set(requires
             hal_layer

@@ -87,6 +87,7 @@ static uint32_t hal_pwm_duty_raw(uint32_t duty, uint8_t res)
     return (uint32_t)(((uint64_t)max * duty) / HAL_PWM_DUTY_FULL);
 }
 
+// 应用定时器配置，设置频率和占空比
 static bool hal_pwm_apply_timer(hal_pwm_info_t* p, uint32_t freq_hz)
 {
     // 选择合适的分辨率
@@ -124,6 +125,7 @@ static bool hal_pwm_apply_timer(hal_pwm_info_t* p, uint32_t freq_hz)
     return (ledc_update_duty(LEDC_LOW_SPEED_MODE, (ledc_channel_t)p->channel) == ESP_OK);
 }
 
+// 初始化 PWM 通道
 bool hal_pwm_init(const hal_pwm_timer_cfg_t *cfg)
 {
     if (cfg == NULL)
