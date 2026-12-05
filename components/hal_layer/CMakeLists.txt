@@ -7,7 +7,8 @@ set(src_dirs
             spi_hal
             pwm_hal
             nvs_hal
-            wifi_hal)
+            wifi_hal
+            pcnt_hal)
 
 set(include_dirs
             gpio_hal
@@ -18,7 +19,8 @@ set(include_dirs
             spi_hal
             pwm_hal
             nvs_hal
-            wifi_hal)
+            wifi_hal
+            pcnt_hal)
 
 set(requires
             esp_driver_gpio
@@ -30,7 +32,8 @@ set(requires
             nvs_flash
             esp_wifi
             esp_netif
-            esp_event)
+            esp_event
+            esp_driver_pcnt)
 
 idf_component_register(
     SRC_DIRS ${src_dirs} 
