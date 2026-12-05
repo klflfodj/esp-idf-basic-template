@@ -14,7 +14,7 @@ struct drv_encoder
 {
     bool             used;       // 池槽位是否被占用
     drv_encoder_cfg_t cfg;       // 配置副本
-    int16_t          last_raw;   // 上次读到的 16 位计数
+    int32_t          last_raw;   // 上次读到的 32 位计数
     int64_t          total;      // 累计计数
     int32_t          delta;      // 上次 update 以来的增量
 };
@@ -83,19 +83,28 @@ bool drv_encoder_update(drv_encoder_t *enc)
         return false;
     }
 
-    int16_t raw = 0;// 读取当前 16 位计数
+    int32_t raw = 0;// 读取当前 32 位计数
 
-    if (!hal_pcnt_get_count(enc->cfg.unit, &raw)) // 读当前 16 位计数
+    if (!hal_pcnt_get_count(enc->cfg.unit, &raw)) // 读当前 32 位计数
     {
         return false;
     }
 
-    // 无符号相减再转有符号，跨 ±32767 回绕也不会算错
-    int16_t diff = (int16_t)((uint16_t)raw - (uint16_t)enc->last_raw);
+    int32_t diff = raw - enc->last_raw; // 先算普通差值
 
-    enc->last_raw = raw;  // 更新上次读到的 16 位计数
-    enc->delta    = diff; // 更新上次 update 以来的增量
-    enc->total   += diff; // 累加到 64 位
+    // PCNT 到 ±32767 会直接清 0，不是补码回绕，这里修正回来
+    if (diff < -16384)
+    {
+        diff += 32768; // 正向越过 +32767 被清 0
+    }
+    else if (diff > 16384)
+    {
+        diff -= 32768; // 反向越过 -32768 被清 0
+    }
+
+    enc -> last_raw = raw;  // 更新上次读到的计数
+    enc -> delta    = diff; // 更新上次 update 以来的增量
+    enc -> total   += diff; // 累加到 64 位
 
     return true;
 }

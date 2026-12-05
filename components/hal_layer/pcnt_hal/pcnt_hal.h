@@ -36,6 +36,6 @@ typedef struct
 } hal_pcnt_cfg_t; // PCNT 配置结构体
 
 bool hal_pcnt_init(const hal_pcnt_cfg_t *cfg);
-bool hal_pcnt_get_count(int unit, int16_t *out_count);
+bool hal_pcnt_get_count(int unit, int32_t *out_count);
 bool hal_pcnt_reset(int unit);
 bool hal_pcnt_deinit(int unit);

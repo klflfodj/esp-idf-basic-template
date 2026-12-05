@@ -36,6 +36,7 @@ bool hal_pcnt_init(const hal_pcnt_cfg_t *cfg)
     {
         .low_limit = -32768,
         .high_limit = 32767,
+        .flags      = { .accum_count = 1 }, 
     };
 
     if (pcnt_new_unit(&unit_cfg, &s_unit[unit]) != ESP_OK) // 创建 PCNT 单元
@@ -121,7 +122,7 @@ bool hal_pcnt_init(const hal_pcnt_cfg_t *cfg)
 }
 
 // 获取 PCNT 单元计数值
-bool hal_pcnt_get_count(int unit, int16_t *out_count)
+bool hal_pcnt_get_count(int unit, int32_t *out_count)
 {
     if (unit < 0 || unit >= HAL_PCNT_MAX || !s_ready[unit] || out_count == NULL)
     {
@@ -135,8 +136,7 @@ bool hal_pcnt_get_count(int unit, int16_t *out_count)
         return false;
     }
 
-    // 将计数器值转换为 int16_t 类型并返回
-    *out_count = (int16_t)value;
+    *out_count = value;
     return true;
 }
 

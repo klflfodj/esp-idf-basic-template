@@ -6,18 +6,18 @@
 
 #include "tb6612_drv.h"
 #include "encoder_drv.h"
+#include "pcnt_hal.h"
 
 
-static const char *TAG = "motor_test";
+static const char *TAG = "sweep";
 
 #define TEST_CPR        1560.0f   // 输出轴一圈计数
-#define RAMP_STEP_MS    50        // 每步 50ms
-#define RAMP_STEP_PCT   1         // 每步 1%，100 步 = 5 秒
+#define SETTLE_MS       1000      // 每档先稳定 1s
+#define SAMPLE_MS       2000      // 再采样 2s
 
 
 void app_main(void)
 {
-    // ---------- TB6612 ----------
     tb6612_cfg_t mot_cfg =
     {
         .stby_pin = 26,
@@ -38,7 +38,6 @@ void app_main(void)
         return;
     }
 
-    // ---------- 编码器 ----------
     drv_encoder_cfg_t enc_cfg =
     {
         .unit      = 0,
@@ -57,52 +56,51 @@ void app_main(void)
         return;
     }
 
-    // ---------- 三角波 0 → 100 → 0 → -100 → 0 ----------
-    int16_t pct = 0;
-    int8_t  dir = 1;
+    ESP_LOGI(TAG, "duty -> rpm sweep start");
 
-    int64_t last_log_us   = (int64_t)xTaskGetTickCount() * portTICK_PERIOD_MS * 1000;
-    int64_t last_total    = 0;
+    for (int pct = 0; pct <= 100; pct += 10)
+    {
+        tb6612_set(TB6612_CH_A, (int16_t)(pct * 10));
+
+        // 先稳定
+        for (int i = 0; i < (SETTLE_MS / 10); i++)
+        {
+            drv_encoder_update(enc);
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+
+        int64_t t1 = 0;
+        drv_encoder_get_count(enc, &t1);
+
+        // 采样
+        for (int i = 0; i < (SAMPLE_MS / 10); i++)
+        {
+            drv_encoder_update(enc);
+
+            if ((i % 10) == 0) // 每 100ms 打一次原始计数
+            {
+                int32_t raw = 0;
+                hal_pcnt_get_count(0, &raw);
+                ESP_LOGI(TAG, "duty=%3d%% raw=%ld", pct, (long)raw);
+            }
+
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+
+        int64_t t2 = 0;
+        drv_encoder_get_count(enc, &t2);
+
+        float cps = (float)(t2 - t1) / (SAMPLE_MS / 1000.0f);
+        float rpm = cps * 60.0f / TEST_CPR;
+
+        ESP_LOGI(TAG, "duty=%3d%%  rpm=%7.1f", pct, rpm);
+    }
+
+    tb6612_coast(TB6612_CH_A);
+    ESP_LOGI(TAG, "sweep done, motor coasting");
 
     while (1)
     {
-        tb6612_set(TB6612_CH_A, (int16_t)(pct * 10));   // -1000 ~ 1000
-
-        drv_encoder_update(enc);
-
-        // 每 50ms 走一步
-        vTaskDelay(pdMS_TO_TICKS(RAMP_STEP_MS));
-
-        pct = (int16_t)(pct + dir * RAMP_STEP_PCT);
-
-        if (pct >= 100)
-        {
-            pct = 100;
-            dir = -1;
-        }
-        else if (pct <= -100)
-        {
-            pct = -100;
-            dir = 1;
-        }
-
-        // 每 500ms 打一次
-        int64_t now_us = (int64_t)xTaskGetTickCount() * portTICK_PERIOD_MS * 1000;
-
-        if ((now_us - last_log_us) >= 500000)
-        {
-            int64_t total = 0;
-            drv_encoder_get_count(enc, &total);
-
-            float dt_s = (float)(now_us - last_log_us) / 1000000.0f;
-            float cps  = (float)(total - last_total) / dt_s;
-            float rpm  = cps * 60.0f / TEST_CPR;
-
-            ESP_LOGI(TAG, "pct=%4d total=%lld cps=%7.0f rpm=%7.1f",
-                     pct, (long long)total, cps, rpm);
-
-            last_total  = total;
-            last_log_us = now_us;
-        }
+        vTaskDelay(pdMS_TO_TICKS(1000));
     }
 }
