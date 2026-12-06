@@ -7,123 +7,135 @@
 #include "tb6612_drv.h"
 #include "encoder_drv.h"
 #include "motor_svc.h"
+#include "pid_svc.h"
 
 
-static const char *TAG = "svc_sweep";
+static const char *TAG = "pid_test";
 
-#define TEST_CPR        1560.0f   // 输出轴一圈计数
-#define STEP_MS         3000      // 每档 3s
-#define SAMPLE_MS       2000      // 后 2s 取平均
+#define TEST_CPR     1560.0f
+#define FF_SLOPE     4.53f    // 输出量/rpm
+#define FF_OFFSET    38.0f    // 输出量，约 3.8% 占空比
+#define FF_MIN       110.0f   // 启动补偿，约 11%
 
-
-// 跑一档占空比，返回平均 RPM
-static float s_run_step(svc_motor_t *m, int pct)
+// 前馈函数
+static float s_feedforward(float target)
 {
-    svc_motor_set_output(m, (int16_t)(pct * 10));
-
-    // 先稳定 1s
-    for (int i = 0; i < ((STEP_MS - SAMPLE_MS) / 10); i++)
+    if (target > 0.0f)
     {
-        svc_motor_update(m);
-        vTaskDelay(pdMS_TO_TICKS(10));
+        float ff = FF_OFFSET + target * FF_SLOPE;
+        return (ff < FF_MIN) ? FF_MIN : ff;
     }
 
-    int64_t t1 = 0;
-    svc_motor_get_counts(m, &t1);
-
-    // 采样 2s
-    for (int i = 0; i < (SAMPLE_MS / 10); i++)
+    if (target < 0.0f)
     {
-        svc_motor_update(m);
-        vTaskDelay(pdMS_TO_TICKS(10));
+        float ff = FF_OFFSET + (-target) * FF_SLOPE;
+        return (ff < FF_MIN) ? -FF_MIN : -ff;
     }
 
-    int64_t t2 = 0;
-    svc_motor_get_counts(m, &t2);
+    return 0.0f;
+}
 
-    float cps = (float)(t2 - t1) / (SAMPLE_MS / 1000.0f);
-    float rpm = cps * 60.0f / TEST_CPR;
+// 运行目标值
+static void s_run_target(svc_motor_t *m, svc_pid_t *pid,
+                         float target, int ms)
+{
+    static float s_prev_target = 0.0f;
 
-    ESP_LOGI(TAG, "duty=%3d%%  rpm=%7.1f", pct, rpm);
+    // 换向先停一拍、清积分
+    if ((target * s_prev_target) < 0.0f)
+    {
+        svc_motor_set_output(m, 0);
+        svc_pid_reset(pid);
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
 
-    return rpm;
+    s_prev_target = target;
+
+    int64_t last_log = 0;
+
+    for (int i = 0; i < ms / 10; i++)
+    {
+        svc_motor_update(m);
+
+        float rpm = 0.0f;
+        svc_motor_get_rpm(m, &rpm);
+
+        float out = s_feedforward(target) + svc_pid_compute(pid, target, rpm, 0.01f);
+
+        if (out > 1000.0f)  out = 1000.0f;
+        if (out < -1000.0f) out = -1000.0f;
+
+        svc_motor_set_output(m, (int16_t)out);
+
+        if ((i % 10) == 0)
+        {
+            ESP_LOGI(TAG, "target=%6.1f rpm=%7.1f out=%6.0f", target, rpm, out);
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
 }
 
 
 void app_main(void)
 {
-    // ---------- TB6612 ----------
     tb6612_cfg_t mot_cfg =
     {
         .stby_pin = 26,
-        .pwma_pin = 27,
-        .ain1_pin = 14,
+        .pwma_pin = 27, 
+        .ain1_pin = 14, 
         .ain2_pin = 12,
-        .pwmb_pin = 33,
-        .bin1_pin = 32,
+        .pwmb_pin = 33, 
+        .bin1_pin = 32, 
         .bin2_pin = 15,
-        .pwm_freq = 20000,
-        .invert_a = false,
+        .pwm_freq = 20000, 
+        .invert_a = false, 
         .invert_b = false,
     };
 
-    if (!tb6612_init(&mot_cfg))
-    {
-        ESP_LOGE(TAG, "tb6612 init failed");
-        return;
-    }
+    if (!tb6612_init(&mot_cfg)) { ESP_LOGE(TAG, "tb6612 fail"); return; }
 
-    // ---------- 编码器 ----------
     drv_encoder_cfg_t enc_cfg =
     {
-        .unit      = 0,
-        .pin_a     = 18,
-        .pin_b     = 19,
-        .glitch_ns = 1000,
-        .pullup    = false,
-        .invert    = false,
+        .unit = 0, 
+        .pin_a = 18, 
+        .pin_b = 19,
+        .glitch_ns = 1000, 
+        .pullup = false, 
+        .invert = false,
     };
 
     drv_encoder_t *enc = drv_encoder_init(&enc_cfg);
+    if (enc == NULL) { ESP_LOGE(TAG, "enc fail"); return; }
 
-    if (enc == NULL)
-    {
-        ESP_LOGE(TAG, "encoder init failed");
-        return;
-    }
+    svc_motor_cfg_t m_cfg = { .enc = enc, .ch = TB6612_CH_A, .cpr = TEST_CPR };
+    svc_motor_t *m = svc_motor_init(&m_cfg);
+    if (m == NULL) { ESP_LOGE(TAG, "svc fail"); return; }
 
-    // ---------- 电机服务 ----------
-    svc_motor_cfg_t m_cfg =
+    svc_pid_t pid;
+    svc_pid_cfg_t pid_cfg =
     {
-        .enc = enc,
-        .ch  = TB6612_CH_A,
-        .cpr = TEST_CPR,
+        .kp = 2.0f,
+        .ki = 1.0f,
+        .kd = 0.0f,
+        .out_max = 1000.0f,
+        .integral_max = 400.0f,
     };
 
-    svc_motor_t *m = svc_motor_init(&m_cfg);
+    if (!svc_pid_init(&pid, &pid_cfg)) { ESP_LOGE(TAG, "pid fail"); return; }
 
-    if (m == NULL)
-    {
-        ESP_LOGE(TAG, "motor svc init failed");
-        return;
-    }
+    ESP_LOGI(TAG, "step test start");
 
-    ESP_LOGI(TAG, "start: 0~10%% then 90~100%%");
-
-    // 0~10%
-    for (int pct = 0; pct <= 10; pct++)
-    {
-        s_run_step(m, pct);
-    }
-
-    // 90~100%
-    for (int pct = 90; pct <= 100; pct++)
-    {
-        s_run_step(m, pct);
-    }
+    s_run_target(m, &pid,   0.0f, 2000);
+    s_run_target(m, &pid,  50.0f, 4000);
+    s_run_target(m, &pid, 100.0f, 4000);
+    s_run_target(m, &pid, 150.0f, 4000);
+    s_run_target(m, &pid, 100.0f, 4000);
+    s_run_target(m, &pid,  50.0f, 4000);
+    s_run_target(m, &pid,   0.0f, 3000);
 
     svc_motor_coast(m);
-    ESP_LOGI(TAG, "done, coasting");
+    ESP_LOGI(TAG, "done");
 
     while (1)
     {
