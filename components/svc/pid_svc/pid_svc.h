@@ -34,6 +34,11 @@ typedef struct
     float kd;           // 微分
     float out_max;      // 输出限幅（对称）
     float integral_max; // 积分限幅
+
+    bool  use_ff;      // 是否启用前馈
+    float ff_gain;     // 输出/目标单位，比如 4.53
+    float ff_offset;   // 死区偏置，比如 38
+    float ff_min;      // 启动补偿，比如 110；0 = 不启用
 } svc_pid_cfg_t; // PID 配置
 
 typedef struct

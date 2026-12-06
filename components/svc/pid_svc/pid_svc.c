@@ -49,43 +49,56 @@ float svc_pid_compute(svc_pid_t *pid, float target, float measure, float dt)
     float err = target - measure; // 计算误差
     float deriv = 0.0f;           // 微分项，初始值为0.0f
 
-    // 计算微分项
-    if (pid->has_prev) // 如果有上一次的测量值
+    // ---------- 积分累加 ----------
+    float integral = pid->integral;
+
+    if (pid->cfg.ki > 0.0f) // 积分项
     {
-        deriv = (measure - pid->prev_meas) / dt;
+        integral += err * dt;
+        integral  = s_clamp(integral, pid->cfg.integral_max); 
     }
 
-    pid->prev_meas = measure; // 更新上一次的测量值
-    pid->has_prev  = true;    // 标记有上一次的测量值
+    // ---------- 可选前馈 ----------
+    float ff = 0.0f;
 
-    float integral = pid->integral; // 积分项
-
-    // 计算积分项
-    if (pid->cfg.ki > 0.0f) // 如果积分系数大于0
+    if (pid->cfg.use_ff) // 前馈项
     {
-        integral += err * dt; // 计算积分项
-        integral  = s_clamp(integral, pid -> cfg.integral_max); // 限幅积分项
-    }
+        float mag = pid->cfg.ff_offset + fabsf(target) * pid->cfg.ff_gain; // 前馈输出
 
-    float out = pid->cfg.kp * err        // 比例项
-              + pid->cfg.ki * integral   // 积分项
-              - pid->cfg.kd * deriv;     // 微分项
-    
-    // 饱和时回退积分，防积分饱和
-    if (out > pid->cfg.out_max) // 如果输出大于最大值
-    {
-        out = pid->cfg.out_max; // 输出最大值
-        if (pid->cfg.ki > 0.0f) // 如果积分系数大于0
+        if (mag < pid->cfg.ff_min)
         {
-            integral = (out - pid->cfg.kp * err + pid->cfg.kd * deriv) / pid->cfg.ki; // 回退积分项
+            mag = pid->cfg.ff_min;
+        }
+
+        ff = (target > 0.0f) ? mag : ((target < 0.0f) ? -mag : 0.0f);
+    }
+
+    // ---------- 总和 ----------
+    float out = ff                      // 前馈项
+              + pid->cfg.kp * err       // 比例项
+              + pid->cfg.ki * integral  // 积分项
+              - pid->cfg.kd * deriv;    // 微分项
+
+    // ---------- 限幅与抗饱和 ----------
+    if (out > pid->cfg.out_max)
+    {
+        out = pid->cfg.out_max; // 限幅
+
+        if (pid->cfg.ki > 0.0f)
+        {
+            // 把积分回退到刚好让输出等于限幅值 
+            integral = (out - ff - pid->cfg.kp * err + pid->cfg.kd * deriv) / pid->cfg.ki; // 积分回退
+            integral = s_clamp(integral, pid->cfg.integral_max); // 积分限幅
         }
     }
-    else if (out < -pid->cfg.out_max) // 如果输出小于最小值
+    else if (out < -pid->cfg.out_max)
     {
-        out = -pid->cfg.out_max; // 输出最小值
-        if (pid->cfg.ki > 0.0f) // 如果积分系数大于0
+        out = -pid->cfg.out_max; // 限幅
+
+        if (pid->cfg.ki > 0.0f)
         {
-            integral = (out - pid->cfg.kp * err + pid->cfg.kd * deriv) / pid->cfg.ki; // 回退积分项
+            integral = (out - ff - pid->cfg.kp * err + pid->cfg.kd * deriv) / pid->cfg.ki; // 积分回退
+            integral = s_clamp(integral, pid->cfg.integral_max);
         }
     }
 
